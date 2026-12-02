@@ -15,12 +15,6 @@ Scheduled function that syncs Beacon CRM membership statuses with Supabase membe
    - `BEACON_API_URL` - Your BeaconCRM API URL (e.g., `https://api.beaconcrm.org/v1/account/30435`)
    - `SYNC_MIRROR_AUTH_EMAIL` - Set to `true` to rename Supabase auth users when their email changes in Beacon. When unset the sync only logs the pending rename, because this moves a login credential.
 
-2. **Database Migrations**: 
-   - Run the SQL migrations in order on your Supabase database:
-     1. `supabase/migrations/create_beacon_sync_logs.sql` - Creates the `beacon_sync_logs` table
-     2. `supabase/migrations/update_beacon_sync_logs_for_companies.sql` - Updates the table to support both members and companies
-   - These create and configure the `beacon_sync_logs` table for tracking status updates
-
 ### Schedule
 
 - Runs daily at midnight UTC (`@daily` cron expression)
@@ -34,23 +28,9 @@ Scheduled function that syncs Beacon CRM membership statuses with Supabase membe
 - Rewrites `members.email` from Beacon when the two disagree, so the stored address follows Beacon
 - Renames the Supabase auth user to match Beacon only when `SYNC_MIRROR_AUTH_EMAIL=true`; otherwise logs the pending rename
 - Skips a rename when the old address has no auth user, or the new address already belongs to a different one
-- Logs all status updates to `beacon_sync_logs` table (with entity type: member or company)
-- Automatically cleans up logs older than 7 days
+- Reconciles removals: a member whose `beacon_id` no longer appears in any Beacon membership (person deleted or dropped from their membership) is marked `Cancelled`, so they leave the directory. This only runs when the full Beacon membership list was fetched cleanly
+- Logs all status updates and removals to the function logs as structured `[STATUS_UPDATE]` / `[REMOVAL_SYNC]` lines
 - Processes both members and companies within the same scheduled run
-
-### Rotation System
-
-To stay within the 30-second function timeout and handle large datasets:
-
-- **If ≤300 entities of a type**: Processes all entities every day
-- **If >300 entities of a type**: Uses day-of-year rotation to process different chunks each day
-  - Day 1: Processes entities 0-299
-  - Day 2: Processes entities 300-599
-  - Day 3: Processes entities 600-899
-  - Continues rotating through all entities
-  - Wraps around after reaching the end (if day 365 processes 100-399 with wrap-around)
-
-This ensures all entities get synced over time, even with thousands of members/companies. Example: With 1,000 members, each member is synced approximately every 3-4 days.
 
 ### Testing Locally
 
@@ -86,6 +66,5 @@ You can create a `.env` file in the project root with these variables for local 
 ### Monitoring
 
 - View function logs in Netlify Dashboard > Functions > sync-beacon-status
-- Check `beacon_sync_logs` table in Supabase for sync history
-- Monitor function execution time (30 second limit on Netlify)
+- Status updates and removals are logged there as structured JSON lines
 

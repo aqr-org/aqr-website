@@ -31,22 +31,29 @@ interface ChangedMembership {
   organizationNames: string[]; // Names of referenced organizations (for Business Directory memberships)
 }
 
+interface BeaconFetchResult {
+  memberships: ChangedMembership[];
+  // True only when every page was fetched cleanly. The removal reconciliation
+  // must not judge "absent from Beacon" against a partial list.
+  complete: boolean;
+}
+
 /**
  * Fetches Business Directory + Individual/Group memberships from BeaconCRM API.
  * We compare Beacon status to Supabase status on every run.
  */
-async function fetchChangedBeaconMemberships(retries = 2): Promise<ChangedMembership[]> {
+async function fetchChangedBeaconMemberships(retries = 2): Promise<BeaconFetchResult> {
   const beaconAuthToken = process.env.BEACON_AUTH_TOKEN;
   const beaconApiUrl = process.env.BEACON_API_URL;
 
   if (!beaconAuthToken) {
     console.error('BEACON_AUTH_TOKEN not configured');
-    return [];
+    return { memberships: [], complete: false };
   }
 
   if (!beaconApiUrl) {
     console.error('BEACON_API_URL not configured');
-    return [];
+    return { memberships: [], complete: false };
   }
 
   // Use list endpoint with pagination so we deterministically fetch all records.
@@ -86,7 +93,7 @@ async function fetchChangedBeaconMemberships(retries = 2): Promise<ChangedMember
             break; // retry whole fetch pass
           }
           console.error(`Failed to fetch memberships after ${retries} retries: 429 Rate Limited`);
-          return allChangedMemberships; // Return what we have so far
+          return { memberships: allChangedMemberships, complete: false }; // Return what we have so far
         }
 
         if (!response.ok) {
@@ -100,7 +107,7 @@ async function fetchChangedBeaconMemberships(retries = 2): Promise<ChangedMember
           }
           // If it's a client error (4xx), don't retry
           if (response.status >= 400 && response.status < 500) {
-            return allChangedMemberships; // Return what we have so far
+            return { memberships: allChangedMemberships, complete: false }; // Return what we have so far
           }
           // For server errors, break to retry outer loop
           break;
@@ -214,7 +221,7 @@ async function fetchChangedBeaconMemberships(retries = 2): Promise<ChangedMember
 
       // Successfully fetched all pages for this attempt
       console.log(`Found ${allChangedMemberships.length} membership(s) in Beacon for status comparison (expected total: ${expectedTotal ?? 'unknown'})`);
-      return allChangedMemberships;
+      return { memberships: allChangedMemberships, complete: true };
     } catch (error) {
       if (attempt < retries) {
         const waitTime = (attempt + 1) * 2000;
@@ -224,12 +231,12 @@ async function fetchChangedBeaconMemberships(retries = 2): Promise<ChangedMember
       }
       console.error(`Error fetching memberships:`, error);
       // Return what we have so far instead of empty array
-      return allChangedMemberships;
+      return { memberships: allChangedMemberships, complete: false };
     }
   }
 
   // Return what we have if we exhausted retries
-  return allChangedMemberships;
+  return { memberships: allChangedMemberships, complete: false };
 }
 
 /**
@@ -476,7 +483,7 @@ async function syncBeaconStatuses(
     const supabase = createClient();
 
     // Step 1: Fetch changed memberships from Beacon API
-    const changedMemberships = await fetchChangedBeaconMemberships();
+    const { memberships: changedMemberships, complete: beaconFetchComplete } = await fetchChangedBeaconMemberships();
 
     console.log(`[DEBUG] Total changed memberships found: ${changedMemberships.length}`);
     if (changedMemberships.length > 0) {
@@ -870,11 +877,90 @@ async function syncBeaconStatuses(
       await Promise.all(updatePromises);
     }
 
+    // Step 7: Reconcile removals.
+    // The status pass above only updates members Beacon still references. A member
+    // removed in Beacon (person deleted, or dropped from their membership) stops
+    // appearing in the payload entirely, so nothing would ever clear their
+    // 'Active' status. Absence from the complete membership list is the only
+    // signal, and it is only trustworthy when every page was fetched cleanly.
+    let removalCount = 0;
+
+    if (!beaconFetchComplete) {
+      console.warn('[REMOVAL_SYNC] Beacon membership fetch was incomplete, skipping removal reconciliation');
+    } else {
+      const personIdsInBeacon = new Set<string>();
+      const organizationIdsInBeacon = new Set<string>();
+      changedMemberships.forEach(membership => {
+        membership.memberIds.forEach(id => personIdsInBeacon.add(id));
+        membership.organizationIds.forEach(id => organizationIdsInBeacon.add(id));
+      });
+
+      // Fetch every member row that carries a Beacon person ID
+      const allMemberRows: Member[] = [];
+      const memberPageSize = 1000;
+      for (let from = 0; ; from += memberPageSize) {
+        const { data: memberRows, error: memberRowsError } = await supabase
+          .from('members')
+          .select('id, email, firstname, lastname, beacon_membership, beacon_membership_status, beacon_id')
+          .not('beacon_id', 'is', null)
+          .range(from, from + memberPageSize - 1);
+
+        if (memberRowsError) {
+          console.error('[REMOVAL_SYNC] Failed to fetch members:', memberRowsError);
+          break;
+        }
+
+        allMemberRows.push(...(memberRows || []));
+        if (!memberRows || memberRows.length < memberPageSize) {
+          break;
+        }
+      }
+
+      // A member still marked Active whose Beacon person ID appears in no
+      // membership record is stale: Beacon no longer knows them as a member.
+      const cancellableRows: Member[] = [];
+      for (const row of allMemberRows) {
+        if ((row.beacon_membership_status || '').trim() !== 'Active') {
+          continue;
+        }
+        if (personIdsInBeacon.has(String(row.beacon_id))) {
+          continue;
+        }
+        if (organizationIdsInBeacon.has(String(row.beacon_id))) {
+          console.warn(`[REMOVAL_SYNC] Skipping member ${row.id} (${row.email}): beacon_id ${row.beacon_id} looks like an organization ID, not a person ID`);
+          continue;
+        }
+        cancellableRows.push(row);
+      }
+
+      for (let i = 0; i < cancellableRows.length; i += updateBatchSize) {
+        const batch = cancellableRows.slice(i, i + updateBatchSize);
+        const { error: cancelError } = await supabase
+          .from('members')
+          .update({ beacon_membership_status: 'Cancelled' })
+          .in('id', batch.map(row => row.id));
+
+        if (cancelError) {
+          console.error('[REMOVAL_SYNC] Failed to cancel removed members:', cancelError);
+          errorCount++;
+          continue;
+        }
+
+        batch.forEach(row => {
+          console.log(`[REMOVAL_SYNC] Member ${row.id} (${row.email}, beacon_id ${row.beacon_id}) no longer appears in any Beacon membership: Active -> Cancelled`);
+        });
+        removalCount += batch.length;
+      }
+
+      console.log(`[REMOVAL_SYNC] Reconciled removals: ${removalCount} stale Active member(s) marked Cancelled`);
+    }
+
     const duration = Date.now() - startTime;
     const updatedCount = updatedMemberCount + updatedCompanyCount;
+    const totalChanges = updatedCount + removalCount;
 
     // Logging
-    if (updatedCount === 0) {
+    if (totalChanges === 0) {
       console.log(`=== Function ran successfully: No changes to Supabase required ===`);
       console.log(`Found ${changedMemberships.length} changed membership(s) in Beacon`);
       console.log(`  - ${businessDirectoryMemberships.length} Business Directory memberships`);
@@ -882,12 +968,13 @@ async function syncBeaconStatuses(
       console.log(`Matched ${allMembers.length} member(s) and ${allCompanies.length} company(ies) in Supabase`);
       console.log(`All statuses are up to date. Duration: ${duration}ms`);
     } else {
-      console.log(`=== Function ran successfully: Made ${updatedCount} change(s) to Supabase ===`);
+      console.log(`=== Function ran successfully: Made ${totalChanges} change(s) to Supabase ===`);
       console.log(`Found ${changedMemberships.length} changed membership(s) in Beacon`);
       console.log(`  - ${businessDirectoryMemberships.length} Business Directory memberships`);
       console.log(`  - ${individualGroupMemberships.length} Individual/Group memberships`);
       console.log(`Matched ${allMembers.length} member(s) and ${allCompanies.length} company(ies) in Supabase`);
       console.log(`Updated ${updatedMemberCount} member(s) and ${updatedCompanyCount} company(ies)`);
+      console.log(`Reconciled ${removalCount} removal(s): member(s) no longer in Beacon marked Cancelled`);
       console.log(`Duration: ${duration}ms`);
       
       // Log all updates in a structured format
@@ -912,7 +999,8 @@ async function syncBeaconStatuses(
       updated: {
         members: updatedMemberCount,
         companies: updatedCompanyCount,
-        total: updatedCount,
+        removals: removalCount,
+        total: totalChanges,
       },
       errors: errorCount,
       durationMs: duration,
