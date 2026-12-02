@@ -58,3 +58,9 @@ certificates
 # Local agent tooling (Mistral Vibe skills), not part of the app
 .vibe/
 skills-lock.json
+
+# Added by ggshield
+.cache_ggshield
+
+# Added by ggshield
+.cache_ggshield
