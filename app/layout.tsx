@@ -39,13 +39,13 @@ const mapNavigationItem = (item: NavigationLinkData): NavigationLinkData => ({
   link: {
     cached_url: item.link?.cached_url || ''
   },
-  dropdown_menu: item.dropdown_menu?.map((dropdownItem) => 
+  dropdown_menu: item.dropdown_menu?.map((dropdownItem) =>
     mapNavigationItem(dropdownItem)
   ),
-  dropdown_menu_2: item.dropdown_menu_2?.map((dropdownItem) => 
+  dropdown_menu_2: item.dropdown_menu_2?.map((dropdownItem) =>
     mapNavigationItem(dropdownItem)
   ),
-  dropdown_menu_3: item.dropdown_menu_3?.map((dropdownItem) => 
+  dropdown_menu_3: item.dropdown_menu_3?.map((dropdownItem) =>
     mapNavigationItem(dropdownItem)
   )
 });
@@ -54,7 +54,7 @@ const mapNavigationItem = (item: NavigationLinkData): NavigationLinkData => ({
 const fetchNavigationData = unstable_cache(
   async (isDraftMode: boolean) => {
     const storyblokApi = getStoryblokApi();
-    const navigationResponse = await storyblokApi.get('cdn/stories', { 
+    const navigationResponse = await storyblokApi.get('cdn/stories', {
       version: isDraftMode ? 'draft' : 'published',
       starts_with: 'site-settings/main-navigation',
       resolve_links: 'url'
@@ -143,7 +143,7 @@ export default async function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <body className={`${geistSans.className} antialiased`}>
           {/* Navigation streams in progressively */}
-          <Suspense fallback={<div className="min-h-[120px]" />}>
+          <Suspense fallback={<div className="min-h-30" />}>
             <NavigationAsync />
           </Suspense>
           <DraftModeWrapper />
@@ -155,7 +155,7 @@ export default async function RootLayout({
             </div>
           </BackgroundColorProvider>
           {/* Footer streams in progressively */}
-          <Suspense fallback={<div className="min-h-[200px]" />}>
+          <Suspense fallback={<div className="min-h-50" />}>
             <FooterAsync />
           </Suspense>
       </body>
@@ -168,7 +168,7 @@ export default async function RootLayout({
 async function DraftModeWrapper() {
   const { isEnabled } = await draftMode();
   const isDraftMode = isEnabled;
-  
+
   return (
     <>
       {isDraftMode && <DraftModeAlert />}
