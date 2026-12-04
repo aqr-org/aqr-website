@@ -249,7 +249,7 @@ export default async function FeatureCards({
       linkHref: `/events/${nextEvent.slug}`,
       backgroundLayer1: (
         <div className="w-full h-full bg-qaupe relative">
-          <Image src="/EventBackground.jpg" alt="Event Background" fill className="object-cover opacity-30" />
+          <Image src="/EventBackground.jpg" alt="Event Background" fill sizes="(max-width: 767px) 85vw, (max-width: 1023px) 45vw, (max-width: 1279px) 36vw, 31vw" className="object-cover opacity-30" />
         </div>
       ),
       backgroundLayer2: (
@@ -379,6 +379,7 @@ export default async function FeatureCards({
             src="/webinar_card_bg.jpg" 
             alt="Webinar Background" 
             fill 
+            sizes="(max-width: 767px) 85vw, (max-width: 1023px) 45vw, (max-width: 1279px) 36vw, 31vw"
             className="object-cover" 
           />
         </div>

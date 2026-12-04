@@ -241,7 +241,8 @@ export default async function MemberPage({
                   src={memberData.image} 
                   alt={`${memberData.firstname} ${memberData.lastname}`} 
                   fill
-                  objectFit='cover'
+                  loading='eager'
+                  className='object-cover'
                   sizes='(max-width: 600px) 100vw, 160px'
                 />
               </figure>
