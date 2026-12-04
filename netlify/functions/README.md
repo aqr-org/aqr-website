@@ -14,6 +14,8 @@ Scheduled function that syncs Beacon CRM membership statuses with Supabase membe
    - `BEACON_AUTH_TOKEN` - Your BeaconCRM API authentication token
    - `BEACON_API_URL` - Your BeaconCRM API URL (e.g., `https://api.beaconcrm.org/v1/account/30435`)
    - `SYNC_MIRROR_AUTH_EMAIL` - Set to `true` to rename Supabase auth users when their email changes in Beacon. When unset the sync only logs the pending rename, because this moves a login credential.
+   - `SITE_URL` - The site the sync purges caches on. Netlify's own `URL` variable is used when this is unset.
+   - `REVALIDATE_SECRET` - Shared secret with `/api/revalidate`. Without it the sync logs `[CACHE_PURGE] Skipped` and cached pages wait out their own expiry.
 
 ### Schedule
 
@@ -29,6 +31,7 @@ Scheduled function that syncs Beacon CRM membership statuses with Supabase membe
 - Renames the Supabase auth user to match Beacon only when `SYNC_MIRROR_AUTH_EMAIL=true`; otherwise logs the pending rename
 - Skips a rename when the old address has no auth user, or the new address already belongs to a different one
 - Reconciles removals: a member whose `beacon_id` no longer appears in any Beacon membership (person deleted or dropped from their membership) is marked `Cancelled`, so they leave the directory. This only runs when the full Beacon membership list was fetched cleanly
+- Purges the site's cached directory and profile pages afterwards (`POST /api/revalidate` with `x-revalidate-secret`) when at least one row changed, so the directory reflects the run immediately
 - Logs all status updates and removals to the function logs as structured `[STATUS_UPDATE]` / `[REMOVAL_SYNC]` lines
 - Processes both members and companies within the same scheduled run
 

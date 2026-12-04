@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server'
+import { createPublicClient } from '@/lib/supabase/public'
 import Link from 'next/link';
 import Image from 'next/image';
 import { SupabaseClient } from '@supabase/supabase-js';
@@ -8,6 +8,7 @@ import { draftMode } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { ArrowUpRight } from 'lucide-react';
 import { unstable_cache } from 'next/cache';
+import { MEMBER_PROFILE_TAG, PROFILE_REVALIDATE_SECONDS } from '@/lib/cache';
 
 async function findValidImageUrl(supabase: SupabaseClient, memberId: string) {
   try {
@@ -88,69 +89,73 @@ async function fetchActiveCompany(supabase: SupabaseClient, maintag: string) {
   }
 }
 
-// Fetch Supabase member data
-async function fetchSupabaseMember(slug: string) {
-  const supabase = await createClient();
-  
-  const member = await supabase
+// Check if the member holds a board position
+async function fetchBoardPosition(supabase: SupabaseClient, memberId: string) {
+  const boardMember = await supabase
+    .from('board_members')
+    .select('position')
+    .eq('member_id', memberId)
+    .single();
+
+  if (boardMember.data && !boardMember.error) {
+    return boardMember.data.position;
+  }
+
+  return null;
+}
+
+// Fetch Supabase member data, cached across requests. Reads run with the anon key, so a
+// cached profile holds exactly what a logged-out visitor may see.
+const fetchSupabaseMember = unstable_cache(async (slug: string) => {
+  const supabase = createPublicClient();
+
+  const { data: member, error } = await supabase
     .from('members')
     .select('*')
     .eq('slug', slug)
     .single();
 
-  if (member.error) {
-    console.error("member error:", member.error);
-    return null;
+  if (error) {
+    // No row is a genuine 404 and is worth caching. Anything else has to throw, or one
+    // failed query would be remembered as a missing profile for the whole cache window.
+    if (error.code === 'PGRST116') {
+      return null;
+    }
+    throw new Error(`Member lookup failed for ${slug}: ${error.message}`);
   }
 
   // Check if member's beacon_membership_status is 'Active'
-  if (member.data?.beacon_membership_status !== 'Active') {
+  if (!member || member.beacon_membership_status !== 'Active') {
     return null;
   }
 
-  // Find the correct image URL with extension
-  const validImageUrl = member.data?.id 
-    ? await findValidImageUrl(supabase, member.data.id)
-    : null;
-
-  // Check if member is on the board
-  let boardPosition = null;
-  if (member.data?.id) {
-    const boardMember = await supabase
-      .from('board_members')
-      .select('position')
-      .eq('member_id', member.data.id)
-      .single();
-
-    if (boardMember.data && !boardMember.error) {
-      boardPosition = boardMember.data.position;
-    }
-  }
-
-  // Check if maintag is an active company and get company name
-  const companyName = member.data?.maintag
-    ? await fetchActiveCompany(supabase, member.data.maintag)
-    : null;
+  // Image, board position and company name depend only on the member row, so they are
+  // fetched together rather than as three round trips in sequence
+  const [validImageUrl, boardPosition, companyName] = await Promise.all([
+    member.id ? findValidImageUrl(supabase, member.id) : null,
+    member.id ? fetchBoardPosition(supabase, member.id) : null,
+    member.maintag ? fetchActiveCompany(supabase, member.maintag) : null,
+  ]);
 
   // Ensure timeline is properly parsed as an array
   // Timeline can be stored as: array directly, object with "line" property, or JSON string
   let timeline: string[] = [];
-  if (member.data?.timeline) {
-    if (Array.isArray(member.data.timeline)) {
+  if (member.timeline) {
+    if (Array.isArray(member.timeline)) {
       // Already an array
-      timeline = member.data.timeline;
-    } else if (typeof member.data.timeline === 'object' && member.data.timeline !== null) {
+      timeline = member.timeline;
+    } else if (typeof member.timeline === 'object' && member.timeline !== null) {
       // Check if it's an object with a "line" property
-      if ('line' in member.data.timeline && Array.isArray((member.data.timeline as any).line)) {
-        timeline = (member.data.timeline as any).line;
+      if ('line' in member.timeline && Array.isArray((member.timeline as any).line)) {
+        timeline = (member.timeline as any).line;
       } else {
         // Try to convert object to array if it has array-like structure
         timeline = [];
       }
-    } else if (typeof member.data.timeline === 'string') {
+    } else if (typeof member.timeline === 'string') {
       // If it's a string, try to parse it as JSON
       try {
-        const parsed = JSON.parse(member.data.timeline);
+        const parsed = JSON.parse(member.timeline);
         if (Array.isArray(parsed)) {
           timeline = parsed;
         } else if (typeof parsed === 'object' && parsed !== null && 'line' in parsed && Array.isArray(parsed.line)) {
@@ -164,13 +169,13 @@ async function fetchSupabaseMember(slug: string) {
   }
 
   return {
-    ...member.data,
+    ...member,
     image: validImageUrl,
     board_position: boardPosition,
     active_company_name: companyName,
     timeline: timeline,
   };
-}
+}, ['member-profile'], { revalidate: PROFILE_REVALIDATE_SECONDS, tags: [MEMBER_PROFILE_TAG] });
 
 export default async function MemberPage({
   params

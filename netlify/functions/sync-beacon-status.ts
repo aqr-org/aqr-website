@@ -469,6 +469,43 @@ async function updateCompanyStatus(
 }
 
 /**
+ * Purges the site's cached directory and profile pages after a run that changed
+ * membership statuses, so a cancellation leaves the directory immediately instead of
+ * waiting out the cache window.
+ *
+ * A failure here must not fail the sync: the caches still expire on their own.
+ */
+async function purgeCachedPages(changeCount: number) {
+  const baseUrl = process.env.SITE_URL || process.env.URL;
+  const secret = process.env.REVALIDATE_SECRET;
+
+  if (!baseUrl) {
+    console.warn('[CACHE_PURGE] Skipped: SITE_URL (or Netlify URL) is not configured');
+    return;
+  }
+
+  if (!secret) {
+    console.warn('[CACHE_PURGE] Skipped: REVALIDATE_SECRET is not configured');
+    return;
+  }
+
+  try {
+    const response = await fetch(new URL('/api/revalidate', baseUrl), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-revalidate-secret': secret,
+      },
+      body: JSON.stringify({ source: 'sync-beacon-status', changes: changeCount }),
+    });
+
+    console.log(`[CACHE_PURGE] ${response.status} ${await response.text()}`);
+  } catch (error) {
+    console.error('[CACHE_PURGE] Failed to purge cached pages:', error);
+  }
+}
+
+/**
  * Main sync handler - Optimized version
  * Queries Beacon API for changed memberships instead of checking all Supabase members
  */
@@ -1007,6 +1044,11 @@ async function syncBeaconStatuses(
     };
 
     console.log(`Sync summary: ${JSON.stringify(summary, null, 2)}`);
+
+    if (totalChanges > 0) {
+      await purgeCachedPages(totalChanges);
+    }
+
     console.log('=== Beacon sync completed ===');
 
     return {

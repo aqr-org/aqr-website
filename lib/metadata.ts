@@ -1,5 +1,6 @@
 import { getStoryblokApi } from '@/lib/storyblok';
 import { draftMode } from 'next/headers';
+import { unstable_cache } from 'next/cache';
 import { Metadata } from 'next';
 
 // Hardcoded fallbacks (last resort)
@@ -9,23 +10,10 @@ const HARDCODED_DEFAULTS = {
   ogImage: "/og-image-base.jpg"
 };
 
-// Cache for Storyblok defaults to avoid repeated API calls
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let cachedDefaults: any = null;
-let lastFetch = 0;
-const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
-
-async function getStoryblokDefaults() {
-  const now = Date.now();
-  
-  // Return cached data if it's still fresh
-  if (cachedDefaults && (now - lastFetch) < CACHE_DURATION) {
-    return cachedDefaults;
-  }
-
+// Cached across requests. The previous module-level variable was lost with every new
+// function instance, so most requests still paid for the Storyblok call.
+const getStoryblokDefaults = unstable_cache(async (isDraftMode: boolean) => {
   try {
-    const { isEnabled } = await draftMode();
-    const isDraftMode = isEnabled;
     const storyblokApi = getStoryblokApi();
     
     const response = await storyblokApi.get('cdn/stories/site-settings/seo-base', { 
@@ -34,22 +22,16 @@ async function getStoryblokDefaults() {
     
     const { meta_title, meta_description, og_image } = response.data.story.content;
     
-    const defaults = {
+    return {
       title: meta_title || HARDCODED_DEFAULTS.title,
       description: meta_description || HARDCODED_DEFAULTS.description,
       ogImage: og_image?.filename || HARDCODED_DEFAULTS.ogImage,
     };
-    
-    // Cache the result
-    cachedDefaults = defaults;
-    lastFetch = now;
-    
-    return defaults;
   } catch (error) {
     console.error('Error fetching Storyblok defaults:', error);
     return HARDCODED_DEFAULTS;
   }
-}
+}, ['storyblok-seo-defaults'], { revalidate: 300, tags: ['seo'] });
 
 export async function generatePageMetadata(
   pageData: {
@@ -61,7 +43,8 @@ export async function generatePageMetadata(
   parentMetadata: any
 ): Promise<Metadata> {
   // Get Storyblok defaults
-  const storyblokDefaults = await getStoryblokDefaults();
+  const { isEnabled } = await draftMode();
+  const storyblokDefaults = await getStoryblokDefaults(isEnabled);
   
   // Three-tier fallback system
   const title = pageData.meta_title || storyblokDefaults.title || HARDCODED_DEFAULTS.title;

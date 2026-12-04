@@ -11,7 +11,7 @@
 
 [build.environment]
   NODE_VERSION = "24"
-  # All secrets (SUPABASE_URL, SUPABASE_ANON_KEY, BEACON_API_URL, BEACON_AUTH_TOKEN, STORYBLOK_ACCESS_TOKEN)
+  # All secrets (SUPABASE_URL, SUPABASE_ANON_KEY, BEACON_API_URL, BEACON_AUTH_TOKEN, STORYBLOK_ACCESS_TOKEN, REVALIDATE_SECRET)
   # and optional config (SITE_URL, PRIMARY_SITE_URL) should be set in Netlify Dashboard > Site settings > Environment variables
   # Netlify automatically provides URL env var for the current deployment URL
   # Omit SUPERADMIN_EMAIL2 from secrets scanning since it's only used server-side and the support email is public

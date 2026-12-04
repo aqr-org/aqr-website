@@ -424,9 +424,9 @@ export default function Company(props: CompanyProps) {
         <ul className="md:columns-2 lg:columns-3 space-y-2 pl-8">
           {data.employees.map(emp => (
             <li key={emp.id} className="text-[1.375rem] hover:text-qreen-dark">
-              <a href={`/members/${emp.slug}`}>
+              <Link href={`/members/${emp.slug}`}>
                 {emp.firstname} {emp.lastname}
-              </a>
+              </Link>
             </li>
           ))}
         </ul>
