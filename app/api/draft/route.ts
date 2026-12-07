@@ -16,7 +16,7 @@ export async function GET(request: Request) {
 
   //Check if the secret is correct and next parameters are present
   if (secret !== process.env.STORYBLOK_PREVIEW_TOKEN && secret !== process.env.STORYBLOK_ACCESS_TOKEN ) {
-    return new Response(`Unauthorized you buffoon`, { status: 401 })
+    return new Response(`Incorrect access token. Please contact the site developer`, { status: 401 })
   }
   let searchslug = slug
 
@@ -47,7 +47,7 @@ export async function GET(request: Request) {
   // Get the cookie instance first
   const cookieStore = await cookies()
   const draftCookie = cookieStore.get('__prerender_bypass')
-    
+
   // Then set it with the proper value handling
   cookieStore.set('__prerender_bypass', draftCookie?.value || '', {
       httpOnly: true,
@@ -55,18 +55,18 @@ export async function GET(request: Request) {
       secure: true,
       path: '/',
   });
- 
+
   // Redirect to the same page the user came from
   // Check for explicit redirect parameter first, then Referer header, then fall back to slug-based redirect
-  const redirectPath = searchParams.get('redirect') || 
+  const redirectPath = searchParams.get('redirect') ||
     request.headers.get('referer')?.replace(new URL(request.url).origin, '') ||
     (searchslug === 'home' ? '/' : `/${searchslug}`)
-  
+
   // Normalize redirect path - ensure it's a valid path
-  const normalizedPath = redirectPath.startsWith('http') 
-    ? new URL(redirectPath).pathname 
+  const normalizedPath = redirectPath.startsWith('http')
+    ? new URL(redirectPath).pathname
     : redirectPath.split('?')[0] // Remove query string if present
-  
+
   redirect(normalizedPath || '/')
 
   const responseHtml = `<!doctype html>
@@ -77,7 +77,7 @@ export async function GET(request: Request) {
     <body style="padding:3em; position:relative; font-family:system-ui,-apple-system,sans-serif;">
       <h1>Draft mode enabled</h1>
       <p>Draft mode enabled! In Storyblok editor, just refresh this preview page to view published mode.</p>
-      
+
       <div class="refresh-indicator">Refresh page now.</div>
 
     </body>
